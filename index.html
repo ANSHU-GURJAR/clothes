@@ -257,6 +257,8 @@ body.intro .hero-meta{animation:fade 1.2s both;animation-delay:calc(var(--hd) + 
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}.stage canvas:active{cursor:grabbing}
 .shot{position:absolute!important;inset:0;z-index:2;cursor:zoom-in}
 .shot img{transition:transform .5s var(--ease)!important}.shot.z img{transform:scale(1.9)}
+.spinbox{position:absolute;inset:0;z-index:2;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none;background:#0c0b0a}
+.spinbox img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .stage-hint{position:absolute;z-index:3;bottom:14px;left:0;right:0;text-align:center;font-size:10px;letter-spacing:.24em;text-transform:uppercase;color:#f5f1e899;pointer-events:none}
 .gal{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
 .gal button{position:relative;aspect-ratio:4/5;border:1px solid transparent;cursor:pointer;padding:0;transition:border-color .3s}
@@ -321,7 +323,7 @@ td select{width:auto;padding:6px}
 @keyframes floatS{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
 @keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @keyframes modalIn{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
-#app.enter{animation:fade .5s both}
+#app.enter{animation:fade .5s}
 .reveal{opacity:0;transform:translateY(36px);transition:opacity 1s var(--ease),transform 1s var(--ease)}.reveal.in{opacity:1;transform:none}
 body.paused *{animation-play-state:paused!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.reveal{opacity:1;transform:none}}
@@ -579,7 +581,7 @@ const VeyraScene=(function(){
   let BLOB=null;
   function blob(size,op){
     if(!BLOB){const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d'),gr=x.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'rgba(0,0,0,.85)');gr.addColorStop(.5,'rgba(0,0,0,.4)');gr.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=gr;x.fillRect(0,0,128,128);BLOB=new THREE.CanvasTexture(c)}
-    const m=new THREE.Mesh(new THREE.PlaneGeometry(size,size),new THREE.MeshBasicMaterial({map:BLOB,transparent:true,depthWrite:false,opacity:op||1}));m.rotation.x=-Math.PI/2;return m;
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(size,size),new THREE.MeshBasicMaterial({map:BLOB,transparent:true,depthWrite:false,opacity:op==null?1:op}));m.rotation.x=-Math.PI/2;return m;
   }
   let DOT=null;
   function dust(n,w,h){
@@ -684,7 +686,7 @@ const VeyraScene=(function(){
       cam.lookAt(show.position.x*.55,-.25,0);renderer.render(scene,cam);
     },S);
   }
-  /* PRODUCT: interactive 360° turntable */
+  /* PRODUCT: interactive 360° turntable (3D model) */
   function viewer(canvas,p,hex){
     const S=base(canvas,30),{renderer,scene,cam,key}=S;cam.position.set(0,.4,12);
     const floor=new THREE.Mesh(new THREE.CircleGeometry(9,LITE?32:64),new THREE.MeshStandardMaterial({color:0x0b0a09,metalness:.75,roughness:.3}));floor.rotation.x=-Math.PI/2;floor.position.y=-2.0;floor.receiveShadow=!LITE;scene.add(floor);
@@ -726,13 +728,13 @@ const VeyraScene=(function(){
   return{supported,hero,viewer,garment,fit,envTex,backdrop,blob};
 })();
 
-/* ================= 4. STUDIO RENDERS (made once, then saved on the device) ================= */
+/* ================= 4. STUDIO RENDERS + 360° PHOTOS (saved on this device) ================= */
 const IDB=(function(){
   let dbp=null;
   function db(){if(dbp)return dbp;dbp=new Promise(res=>{try{const r=indexedDB.open('veyra-renders',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});return dbp}
   return{
     get:k=>db().then(d=>d?new Promise(res=>{try{const q=d.transaction('s').objectStore('s').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)}catch(e){res(null)}}):null),
-    put:(k,v)=>db().then(d=>{if(!d)return;try{d.transaction('s','readwrite').objectStore('s').put(v,k)}catch(e){}})
+    put:(k,v)=>db().then(d=>{if(!d)return false;return new Promise(res=>{try{const tx=d.transaction('s','readwrite');tx.objectStore('s').put(v,k);tx.oncomplete=()=>res(true);tx.onerror=()=>res(false);tx.onabort=()=>res(false)}catch(e){res(false)}})})
   };
 })();
 const Snap=(function(){
@@ -805,6 +807,27 @@ function hydrate(){
 }
 let hyQ=false;
 new MutationObserver(()=>{if(hyQ)return;hyQ=true;requestAnimationFrame(()=>{hyQ=false;hydrate()})}).observe(document.body,{childList:true,subtree:true});
+/* 360° photo spin: 12–24 photos taken while turning the product */
+const SpinStore={get:id=>IDB.get('spin|'+id),put:(id,b)=>IDB.put('spin|'+id,b)};
+const shrink=f=>new Promise(res=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const s=Math.min(1,700/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>res(b),'image/jpeg',.8)};im.onerror=()=>{URL.revokeObjectURL(u);res(null)};im.src=u});
+function mountSpin(box,id){
+  box.innerHTML='<p class="muted" style="position:absolute;inset:0;display:grid;place-items:center;margin:0">Loading 360°…</p>';
+  let alive=true;onCleanup(()=>{alive=false});
+  return SpinStore.get(id).then(list=>{
+    if(!alive||!Array.isArray(list)||!list.length){box.innerHTML='';return false}
+    const urls=list.map(b=>URL.createObjectURL(b));onCleanup(()=>urls.forEach(u=>URL.revokeObjectURL(u)));
+    urls.forEach(u=>{const im=new Image();im.src=u});
+    box.innerHTML='<img alt="360° view" draggable="false">';
+    const img=box.firstChild;let i=0,acc=0,down=false,lx=0,last=0;
+    const set=n=>{i=((n%urls.length)+urls.length)%urls.length;img.src=urls[i]};set(0);
+    box.addEventListener('pointerdown',e=>{down=true;lx=e.clientX;last=performance.now()});
+    box.addEventListener('pointermove',e=>{if(!down)return;acc+=e.clientX-lx;lx=e.clientX;last=performance.now();const step=Math.max(5,box.clientWidth/(urls.length*1.5));while(Math.abs(acc)>=step){set(i+(acc>0?-1:1));acc-=Math.sign(acc)*step}});
+    ['pointerup','pointercancel','pointerleave'].forEach(n=>box.addEventListener(n,()=>{down=false}));
+    const timer=setInterval(()=>{if(!down&&!REDUCE&&!box.hidden&&performance.now()-last>2500)set(i+1)},Math.max(60,2400/urls.length));
+    onCleanup(()=>clearInterval(timer));
+    return true;
+  }).catch(()=>{box.innerHTML='';return false});
+}
 
 /* ================= 5. SHARED UI ================= */
 const app=$('#app');let PAGE='home';
@@ -1069,17 +1092,17 @@ function pageProduct(qs){
   document.title=p.name+' — VEYRA';
   const rv=LS.get('recent',[]).filter(x=>x!==p.id);rv.unshift(p.id);LS.set('recent',rv.slice(0,8));
   let size=p.sizes[0],color=p.colors[0],qty=1,viewer=null;
-  const has3D=VeyraScene.supported();
+  const has3D=VeyraScene.supported(),has360=has3D||!!p.spinCount;
   const stock=p.stock>10?['ok','In stock']:p.stock>0?['low','Only '+p.stock+' left']:['out','Out of stock'];
   const seeded=[{n:'Aanya K.',r:5,t:'The fabric and finish are exceptional. Fits exactly as described.'},{n:'Daniel R.',r:5,t:'Understated and beautifully made. Worth every rupee.'},{n:'Meera S.',r:4,t:'Lovely piece. Runs slightly generous, consider sizing down.'}];
   const hint3d=LITE?'Swipe sideways to rotate · Double-tap to zoom':'Drag to rotate · Scroll to zoom';
   const angles=[0,.75,Math.PI];
   const shotImg=(a,hex)=>`<img data-snap="${esc(p.id)}" data-a="${a}" data-hex="${esc(hex)}" alt="">`;
-  const btn3d=has3D?`<button type="button" class="${p.img?'':'on'}" data-g="3d" aria-label="360 degree view"><span class="g3d">360°</span></button>`:'';
-  const galHTML=p.img?`<button type="button" class="ph on" data-g="photo" aria-label="Photo">${thumb(p)}</button>${btn3d}`:btn3d+angles.map((a,i)=>`<button type="button" class="ph${!has3D&&i===0?' on':''}" data-g="${a}" aria-label="View ${i+1}">${shotImg(a,color[1])}</button>`).join('');
+  const btn3d=has360?`<button type="button" class="${p.img?'':'on'}" data-g="3d" aria-label="360 degree view"><span class="g3d">360°</span></button>`:'';
+  const galHTML=p.img?`<button type="button" class="ph on" data-g="photo" aria-label="Photo">${thumb(p)}</button>${btn3d}`:btn3d+angles.map((a,i)=>`<button type="button" class="ph${!has360&&i===0?' on':''}" data-g="${a}" aria-label="View ${i+1}">${shotImg(a,color[1])}</button>`).join('');
   root.innerHTML=`<nav class="crumbs"><a href="#/">Home</a> / <a href="#/shop?cat=${encodeURIComponent(p.cat)}">${esc(p.cat)}</a> / ${esc(p.name)}</nav>
   <div class="pgrid">
-   <div><div class="stage"><canvas id="pv3d" aria-label="Interactive 3D view of ${esc(p.name)}"></canvas><div class="shot ph" id="shot" hidden></div><div class="stage-hint" id="hint">${hint3d}</div></div>
+   <div><div class="stage"><canvas id="pv3d" aria-label="Interactive 3D view of ${esc(p.name)}"></canvas><div class="shot ph" id="shot" hidden></div><div class="spinbox" id="spinBox" hidden></div><div class="stage-hint" id="hint">${hint3d}</div></div>
    <div class="gal" id="gal">${galHTML}</div></div>
    <div class="pinfo"><p class="eyebrow">${esc(p.gender)} · ${esc(p.cat)}</p><h1>${esc(p.name)}</h1>
     <p class="pprice">${fmt(finalPrice(p))}${p.discount?`<s>${fmt(p.price)}</s><span class="badge static">−${p.discount}%</span>`:''}</p>
@@ -1098,11 +1121,22 @@ function pageProduct(qs){
   <section class="reviews" id="reviews"><div class="sec-head"><div><p class="eyebrow">Reviews</p><h2 class="h2 reveal">What clients say</h2></div></div><div id="revList"></div>
    <form class="rform" id="rForm" novalidate><input name="n" placeholder="Your name"><select name="r" aria-label="Rating">${[5,4,3,2,1].map(n=>`<option value="${n}">${'★'.repeat(n)} (${n})</option>`).join('')}</select><textarea name="t" rows="3" placeholder="Your review"></textarea><button class="btn ghost">Post review (saved locally)</button></form></section>
   <section class="section" style="padding-bottom:0"><div class="sec-head"><div><p class="eyebrow">Complete the look</p><h2 class="h2 reveal">You may also like</h2></div></div><div class="grid" id="related"></div></section>`;
-  const cv=$('#pv3d'),shotBox=$('#shot'),hint=$('#hint');
+  const cv=$('#pv3d'),shotBox=$('#shot'),spinBox=$('#spinBox'),hint=$('#hint');
+  cv.style.visibility='hidden';
   const ensureViewer=()=>{if(!viewer&&has3D){try{viewer=VeyraScene.viewer(cv,p,color[1])}catch(e){viewer=null}}return viewer};
-  const show3D=()=>{if(!ensureViewer())return false;shotBox.hidden=true;cv.style.visibility='visible';hint.textContent=hint3d;return true};
-  const showShot=g=>{shotBox.innerHTML=g==='photo'?thumb(p):shotImg(g,color[1]);shotBox.hidden=false;shotBox.classList.remove('z');cv.style.visibility='hidden';hint.textContent=COARSE?'Tap to zoom':'Hover to zoom';hydrate()};
-  if(p.img)showShot('photo');else if(!show3D()){cv.style.visibility='hidden';showShot(0)}
+  let spinP=null;
+  const showShot=g=>{spinBox.hidden=true;shotBox.innerHTML=g==='photo'?thumb(p):shotImg(g,color[1]);shotBox.hidden=false;shotBox.classList.remove('z');cv.style.visibility='hidden';hint.textContent=COARSE?'Tap to zoom':'Hover to zoom';hydrate()};
+  const show3D=()=>{
+    shotBox.hidden=true;
+    if(p.spinCount){
+      cv.style.visibility='hidden';spinBox.hidden=false;hint.textContent=LITE?'Swipe sideways to turn':'Drag sideways to turn';
+      if(!spinP)spinP=mountSpin(spinBox,p.id).then(ok=>{if(!ok&&spinBox.isConnected){p.spinCount=0;spinBox.hidden=true;if(!show3D())showShot(p.img?'photo':0)}});
+      return true;
+    }
+    if(!ensureViewer())return false;
+    spinBox.hidden=true;cv.style.visibility='visible';hint.textContent=hint3d;return true;
+  };
+  if(p.img)showShot('photo');else if(!show3D())showShot(0);
   $('#gal').addEventListener('click',e=>{
     const b=e.target.closest('button');if(!b)return;const g=b.dataset.g;
     $$('#gal button').forEach(x=>x.classList.toggle('on',x===b));
@@ -1291,7 +1325,7 @@ function pageAdmin(){
     <form id="lf"><input id="u" placeholder="Username" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="btn gold">Sign in</button></form></div>`;
   }
   function shell(){
-    R.innerHTML=`<p class="warn">Demo admin: data is stored only in this browser's LocalStorage. Not secure and not connected to any server.</p>
+    R.innerHTML=`<p class="warn">Demo admin: data is stored only in this browser. Not secure and not connected to any server.</p>
     <div class="admin"><aside>${TABS.map(([k,t])=>`<button type="button" data-tab="${k}">${t}</button>`).join('')}<button type="button" data-tab="logout">Log out</button></aside><section id="adminMain"></section></div>`;
     show(tab);
   }
@@ -1331,9 +1365,11 @@ function pageAdmin(){
       <label class="full">Product photo (optional — replaces the studio render; portrait 4:5 looks best)<input name="image" type="file" accept="image/*"></label>
       <div class="full"><button class="btn gold">${editId?'Save Changes':'Add Product'}</button>
       ${editId?' <button type="button" class="btn ghost" data-a="cancel">Cancel</button>':''}${p.img?' <button type="button" class="btn ghost" data-a="rmimg">Remove photo</button>':''}</div></form>
-      <h3 class="h3">All products (${P.length})</h3><div class="tw"><table><tr><th></th><th>Name</th><th>Category</th><th>Price</th><th>Disc.</th><th>Stock</th><th>Actions</th></tr>
+      <h3 class="h3">All products (${P.length})</h3>
+      <p class="muted">360° photos: click “360° photos” next to a product and select 12–24 photos taken while turning the product a little each time (name them 1.jpg, 2.jpg … in order).</p>
+      <div class="tw"><table><tr><th></th><th>Name</th><th>Category</th><th>Price</th><th>Disc.</th><th>Stock</th><th>Actions</th></tr>
       ${P.map(x=>`<tr><td><div class="tiny ph">${thumb(x)}</div></td><td>${esc(x.name)}</td><td>${esc(x.cat)}</td><td>${fmt(x.price)}</td><td>${x.discount||0}%</td><td>${x.stock}</td>
-      <td><button type="button" class="linkbtn" data-a="edit" data-id="${esc(x.id)}">Edit</button><button type="button" class="linkbtn" data-a="del" data-id="${esc(x.id)}">Delete</button></td></tr>`).join('')}</table></div>
+      <td><button type="button" class="linkbtn" data-a="edit" data-id="${esc(x.id)}">Edit</button><button type="button" class="linkbtn" data-a="del" data-id="${esc(x.id)}">Delete</button><button type="button" class="linkbtn" data-a="spin" data-id="${esc(x.id)}">360° photos${x.spinCount?' ('+x.spinCount+')':''}</button>${x.spinCount?`<button type="button" class="linkbtn" data-a="spinclr" data-id="${esc(x.id)}">Remove 360</button>`:''}</td></tr>`).join('')}</table></div>
       <button type="button" class="btn ghost mini" data-a="resetdata">Restore demo products</button>`;
     },
     categories(){
@@ -1392,7 +1428,20 @@ function pageAdmin(){
     const a=b.dataset.a,id=b.dataset.id,P=getProducts();
     if(a==='edit'){editId=id;show('products');scrollTo({top:0,behavior:'smooth'})}
     if(a==='cancel'){editId=null;show('products')}
-    if(a==='del'&&confirm('Delete this product?')){LS.set('products',P.filter(p=>p.id!==id));Cart.set(Cart.get().filter(l=>l.id!==id));LS.set('wish',Wish.get().filter(x=>x!==id));updateBadges();if(editId===id)editId=null;show('products');toast('Product deleted')}
+    if(a==='spin'){
+      const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.multiple=true;
+      inp.onchange=()=>{
+        const files=Array.from(inp.files||[]).sort((x,y)=>x.name.localeCompare(y.name,undefined,{numeric:true}));
+        if(files.length<4){toast('Choose at least 4 photos (12–24 is best)');return}
+        toast('Saving 360° photos…');
+        Promise.all(files.slice(0,36).map(shrink)).then(list=>{list=list.filter(Boolean);return SpinStore.put(id,list).then(saved=>saved?list.length:0)})
+          .then(n=>{if(!n){toast('Could not save 360° photos in this browser');return}const P2=getProducts(),pp=P2.find(x=>x.id===id);if(pp){pp.spinCount=n;LS.set('products',P2)}show('products');toast('360° photos saved: '+n)})
+          .catch(()=>toast('Could not save 360° photos'));
+      };
+      inp.click();
+    }
+    if(a==='spinclr'&&confirm('Remove the 360° photos for this product?')){SpinStore.put(id,null);const pp=P.find(x=>x.id===id);if(pp){delete pp.spinCount;LS.set('products',P)}show('products');toast('360° photos removed')}
+    if(a==='del'&&confirm('Delete this product?')){SpinStore.put(id,null);LS.set('products',P.filter(p=>p.id!==id));Cart.set(Cart.get().filter(l=>l.id!==id));LS.set('wish',Wish.get().filter(x=>x!==id));updateBadges();if(editId===id)editId=null;show('products');toast('Product deleted')}
     if(a==='rmimg'){const p=P.find(x=>x.id===editId);if(p){delete p.img;LS.set('products',P);show('products')}}
     if(a==='resetdata'&&confirm('Replace all products with the original demo set?')){LS.set('products',JSON.parse(JSON.stringify(DEFAULT_PRODUCTS)));LS.set('cats',DEFAULT_CATS);editId=null;show('products');toast('Demo products restored')}
     if(a==='delcat'){LS.set('cats',LS.get('cats',DEFAULT_CATS).filter(c=>c!==id));show('categories')}
